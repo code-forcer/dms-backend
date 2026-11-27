@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { User, RolePermission, AuditLog, InventoryItem, Sale, Assessment, Obligation, Deanery, Parish, Station, School, Hospital, Society } from '../models/index.js';
+import { User, RolePermission, Diocese, AuditLog, InventoryItem, Sale, Assessment, Obligation, Deanery, Parish, Station, School, Hospital, Society } from '../models/index.js';
 import { crud } from '../utils/crud.js';
 import { ah, bad, forbidden, notFound, isDiocese, round2, clean, escapeRx } from '../utils/helpers.js';
 import { audit } from '../utils/audit.js';
 import { requireDiocese, requirePerm, hasPerm } from '../middleware/auth.js';
-import { getSettings, canCreateDues, refValues } from '../utils/services.js';
+import { getSettings, canCreateDues, canActOnBehalf, refValues } from '../utils/services.js';
 import { LEVELS, ROLES } from '../utils/constants.js';
 import { PERMISSIONS, buildRoleMatrix, filterValidPerms } from '../utils/permissions.js';
 
@@ -21,7 +21,7 @@ const PRESETS = {
 };
 r.get('/settings/financial-authority', ah(async (req, res) => {
   const s = (await getSettings()).toObject();
-  res.json({ ...s, canDistribute: canCreateDues(s, req.user.unitLevel), presets: PRESETS });
+  res.json({ ...s, canDistribute: canCreateDues(s, req.user.unitLevel), canActOnBehalf: canActOnBehalf(s, req.user.unitLevel), presets: PRESETS });
 }));
 r.put('/settings/financial-authority', requireDiocese, ah(async (req, res) => {
   const s = await getSettings();
@@ -32,12 +32,28 @@ r.put('/settings/financial-authority', requireDiocese, ah(async (req, res) => {
     if (PRESETS[b.delegationMode]) s.delegationMatrix = { ...PRESETS[b.delegationMode] };
   }
   if (b.delegationMatrix && b.delegationMode === 'Custom') s.delegationMatrix = { Deanery: !!b.delegationMatrix.Deanery, Parish: !!b.delegationMatrix.Parish, Station: !!b.delegationMatrix.Station };
+  if (b.actOnBehalfMatrix) s.actOnBehalfMatrix = { Deanery: !!b.actOnBehalfMatrix.Deanery, Parish: !!b.actOnBehalfMatrix.Parish, Station: !!b.actOnBehalfMatrix.Station };
   if (typeof b.approvalRequired === 'boolean') s.approvalRequired = b.approvalRequired;
   if (typeof b.paymentVerificationRequired === 'boolean') s.paymentVerificationRequired = b.paymentVerificationRequired;
   s.updatedBy = req.user.name;
   await s.save(); // non-destructive: nothing existing is touched (FR-DEL-004)
-  await audit(req, 'changed financial authority settings', `delegation ${s.financialDelegationEnabled ? 'ON' : 'OFF'}, mode: ${s.delegationMode}, approval: ${s.approvalRequired ? 'required' : 'not required'}`, 'Settings');
+  await audit(req, 'changed financial authority settings', `delegation ${s.financialDelegationEnabled ? 'ON' : 'OFF'}, mode: ${s.delegationMode}, act-on-behalf: D=${!!s.actOnBehalfMatrix?.Deanery} P=${!!s.actOnBehalfMatrix?.Parish} S=${!!s.actOnBehalfMatrix?.Station}`, 'Settings');
   res.json({ ...s.toObject(), presets: PRESETS });
+}));
+r.get('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
+  const d = await Diocese.findById(req.user.dioceseId).lean();
+  res.json({ diocese: d });
+}));
+r.put('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
+  const d = await Diocese.findById(req.user.dioceseId);
+  if (!d) throw notFound();
+  const { name, code, currency } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) throw bad('Diocese name is required.'); d.name = String(name).trim(); }
+  if (code !== undefined) d.code = String(code).trim();
+  if (currency !== undefined) { if (!String(currency).trim()) throw bad('Currency symbol is required.'); d.currency = String(currency).trim(); }
+  await d.save();
+  await audit(req, 'updated diocese configuration', `${d.name} (${d.currency})`, 'Configuration');
+  res.json({ diocese: d });
 }));
 r.get('/settings/delegated-activity', requireDiocese, ah(async (req, res) => {
   const rows = await Obligation.aggregate([

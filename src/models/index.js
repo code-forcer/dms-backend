@@ -16,6 +16,7 @@ export const DioceseSettings = M('DioceseSettings', S({
   financialDelegationEnabled: { type: Boolean, default: false },
   delegationMode: { type: String, enum: ['Diocese Only', 'Diocese + Deaneries', 'Diocese + Deaneries + Parishes', 'Diocese + Deaneries + Parishes + Stations', 'Custom'], default: 'Diocese Only' },
   delegationMatrix: { Deanery: { type: Boolean, default: false }, Parish: { type: Boolean, default: false }, Station: { type: Boolean, default: false } },
+  actOnBehalfMatrix: { Deanery: { type: Boolean, default: false }, Parish: { type: Boolean, default: false }, Station: { type: Boolean, default: false } },
   approvalRequired: { type: Boolean, default: false },
   paymentVerificationRequired: { type: Boolean, default: true },
   updatedBy: String,
@@ -46,7 +47,7 @@ export const Member = M('Member', memberSchema);
 export const MemberPayment = M('MemberPayment', S({
   memberId: ref('Member', true), societyId: ref('Society'), stationId: ref('Station', true),
   amount: money, date: { type: Date, default: Date.now },
-  category: { type: String, enum: MEMBER_PAY_CATEGORIES, default: 'Member Dues' },
+  category: { type: String, default: 'Member Dues' },
   method: { type: String, enum: METHODS, default: 'Cash' }, reference: String, remittanceId: ref('SocietyRemittance'),
 }));
 export const SocietyRemittance = M('SocietyRemittance', S({

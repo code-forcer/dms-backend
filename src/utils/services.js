@@ -16,7 +16,7 @@ export async function getSettings() {
 
 export async function refValues(key) {
   const r = await RefData.findOne({ key }).lean();
-  return r?.values?.length ? r.values : REFERENCE[key];
+  return r?.values?.length ? r.values : (REFERENCE[key] || []);
 }
 
 /** FR-DEL: may a unit at `level` create/distribute dues for its subordinates? */
@@ -24,6 +24,12 @@ export function canCreateDues(settings, level) {
   if (level === 'Diocese') return true;
   if (!settings.financialDelegationEnabled) return false;
   return settings.delegationMatrix?.[level] === true;
+}
+
+/** May an overall unit at `level` record transactions/changes on behalf of its subordinate levels? */
+export function canActOnBehalf(settings, level) {
+  if (level === 'Diocese') return true;
+  return settings?.actOnBehalfMatrix?.[level] === true;
 }
 
 /** FR-FIN-002: rate / due / outstanding are always derived server-side. */

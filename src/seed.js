@@ -18,6 +18,7 @@ await als.run({ dioceseId: d }, async () => {
   for (const [key, values] of Object.entries(REFERENCE)) await M.RefData.create({ key, values });
   await M.DioceseSettings.create({}); // safe default: delegation OFF
   await M.Counter.create({ key: 'member', seq: 5 });
+  await M.Counter.create({ key: 'deanery', seq: 3 });
 
   // NOTE: Deanery/Parish names below are demo placeholders - replace with the Diocese's Configuration List.
   const deaneries = await M.Deanery.insertMany(['Abak Deanery', 'Ikot Ekpene Deanery', 'Essien Udim Deanery'].map((name, i) => ({ name, code: `DN-0${i + 1}`, dean: ['Rev. Fr. Anietie', 'Rev. Fr. Mfon', 'Rev. Fr. Udo'][i] })));

@@ -4,7 +4,7 @@ import { User, Diocese } from '../models/index.js';
 import { ah, HttpError, bad } from '../utils/helpers.js';
 import { signToken, authenticate, getUserPermissions } from '../middleware/auth.js';
 import { audit } from '../utils/audit.js';
-import { getSettings, canCreateDues } from '../utils/services.js';
+import { getSettings, canCreateDues, canActOnBehalf } from '../utils/services.js';
 import { VERIFIER_ROLES } from '../utils/constants.js';
 
 const r = Router();
@@ -23,7 +23,12 @@ r.post('/login', ah(async (req, res) => {
 r.get('/me', authenticate, ah(async (req, res) => {
   const u = await User.findById(req.user.id).lean();
   const s = await getSettings();
-  res.json({ ...(await shape(u)), canDistribute: canCreateDues(s, u.unitLevel), canVerify: u.unitLevel === 'Diocese' && VERIFIER_ROLES.includes(u.role) });
+  res.json({
+    ...(await shape(u)),
+    canDistribute: canCreateDues(s, u.unitLevel),
+    canActOnBehalf: canActOnBehalf(s, u.unitLevel),
+    canVerify: u.unitLevel === 'Diocese' && VERIFIER_ROLES.includes(u.role),
+  });
 }));
 r.post('/change-password', authenticate, ah(async (req, res) => {
   const { current, next } = req.body || {};

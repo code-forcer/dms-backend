@@ -4,8 +4,8 @@ import { ah, bad, forbidden, notFound, isDiocese, round2, uid, clean } from '../
 import { audit } from '../utils/audit.js';
 import { requireVerifier, requireDiocese } from '../middleware/auth.js';
 import { CHILD_LEVEL } from '../utils/constants.js';
-import { getSettings, canCreateDues, decorateObligations, childrenOf, unitCounts } from '../utils/services.js';
-import { getScope, NONE } from '../utils/scope.js';
+import { getSettings, canCreateDues, canActOnBehalf, decorateObligations, childrenOf, unitCounts } from '../utils/services.js';
+import { getScope, inSubtree, NONE } from '../utils/scope.js';
 
 const r = Router();
 const UNIT = { Deanery, Parish, Station, Society };
@@ -120,10 +120,25 @@ r.post('/assessments/:id/close', requireDiocese, ah(async (req, res) => {
 
 // ---------- Obligations
 /** Target units never see obligations that are pending approval (FR-DEL-005); the distributor still sees its children. */
-const obScope = (req) => (isDiocese(req.user) ? {} : { $or: [{ unitLevel: req.user.unitLevel, unitId: req.user.unitId, pendingApproval: { $ne: true } }, { createdByLevel: req.user.unitLevel, createdById: req.user.unitId }] });
+async function obScope(req) {
+  if (isDiocese(req.user)) return {};
+  const or = [
+    { unitLevel: req.user.unitLevel, unitId: req.user.unitId, pendingApproval: { $ne: true } },
+    { createdByLevel: req.user.unitLevel, createdById: req.user.unitId },
+  ];
+  const settings = await getSettings();
+  if (canActOnBehalf(settings, req.user.unitLevel)) {
+    const s = await getScope(req);
+    for (const lvl of ['Deanery', 'Parish', 'Station', 'Society']) {
+      const ids = s?.down?.[lvl.toLowerCase()] || [];
+      if (ids.length) or.push({ unitLevel: lvl, unitId: { $in: ids }, pendingApproval: { $ne: true } });
+    }
+  }
+  return { $or: or };
+}
 
 r.get('/obligations', ah(async (req, res) => {
-  const and = [obScope(req)];
+  const and = [await obScope(req)];
   for (const k of ['unitLevel', 'unitId', 'assessmentId', 'parentObligationId']) if (req.query[k]) and.push({ [k]: req.query[k] });
   if (req.query.mine === '1' && !isDiocese(req.user)) and.push({ unitLevel: req.user.unitLevel, unitId: req.user.unitId });
   if (req.query.issued === '1' && !isDiocese(req.user)) and.push({ createdByLevel: req.user.unitLevel, createdById: req.user.unitId });
@@ -141,7 +156,7 @@ r.post('/obligations/bulk-approval', requireDiocese, ah(async (req, res) => {
   res.json({ updated: r2.modifiedCount });
 }));
 async function loadOb(req) {
-  const ob = await Obligation.findOne({ $and: [{ _id: req.params.id }, obScope(req)] });
+  const ob = await Obligation.findOne({ $and: [{ _id: req.params.id }, await obScope(req)] });
   if (!ob) throw notFound();
   return ob;
 }
@@ -205,13 +220,14 @@ r.post('/obligations/:id/distribute', ah(async (req, res) => {
 r.post('/obligations/:id/payments', ah(async (req, res) => {
   const ob = await loadOb(req);
   const u = req.user;
-  if (!isDiocese(u) && !(ob.unitLevel === u.unitLevel && String(ob.unitId) === u.unitId)) throw forbidden('You can only pay obligations assessed against your own unit.');
+  const s = await getSettings();
+  const ownOrBehalf = isDiocese(u) || (ob.unitLevel === u.unitLevel && String(ob.unitId) === u.unitId) || (canActOnBehalf(s, u.unitLevel) && (await inSubtree(req, ob.unitLevel, ob.unitId)));
+  if (!ownOrBehalf) throw forbidden('You can only pay obligations assessed against your own unit.');
   if (ob.pendingApproval) throw bad('This obligation is waiting for Diocese approval.');
   if (ob.overrideStatus) throw bad(`A ${ob.overrideStatus.toLowerCase()} obligation does not accept payments.`);
   const amount = round2(req.body.amount);
   if (!(amount > 0)) throw bad('Enter an amount greater than zero.');
   const dec = await decorateObligations(ob);
-  const s = await getSettings();
   const pay = await ObligationPayment.create({
     obligationId: ob._id, amount, date: req.body.date || new Date(), method: req.body.method || 'Bank Transfer', reference: req.body.reference, notes: req.body.notes,
     verificationStatus: s.paymentVerificationRequired ? 'Pending Verification' : 'Verified', // FR-OBL-003: the obligation itself is never mutated
@@ -221,7 +237,7 @@ r.post('/obligations/:id/payments', ah(async (req, res) => {
   res.status(201).json(pay);
 }));
 r.get('/obligation-payments', ah(async (req, res) => {
-  const obs = await Obligation.find(obScope(req)).select('title unitName unitLevel assessedAmount').lean();
+  const obs = await Obligation.find(await obScope(req)).select('title unitName unitLevel assessedAmount').lean();
   const m = Object.fromEntries(obs.map((o) => [String(o._id), o]));
   const f = { obligationId: { $in: obs.map((o) => o._id) } };
   if (req.query.status) f.verificationStatus = req.query.status;

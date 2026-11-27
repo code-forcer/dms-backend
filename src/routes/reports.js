@@ -2,11 +2,13 @@ import { Router } from 'express';
 import { Report, Parish, Station, Society, Deanery, School, Hospital } from '../models/index.js';
 import { ah, bad, forbidden, notFound, isDiocese, uid } from '../utils/helpers.js';
 import { audit } from '../utils/audit.js';
-import { getScope } from '../utils/scope.js';
+import { getScope, inSubtree } from '../utils/scope.js';
+import { getSettings, canActOnBehalf } from '../utils/services.js';
 
 const r = Router();
 const MODEL = { station: Station, parish: Parish, deanery: Deanery, society: Society, school: School, hospital: Hospital };
 const LV = { Station: 'station', Parish: 'parish', Deanery: 'deanery', Society: 'society', School: 'school', Hospital: 'hospital' };
+const CAP = { station: 'Station', parish: 'Parish', deanery: 'Deanery', society: 'Society', school: 'School', hospital: 'Hospital' };
 
 /** Parent resolution (spec 5.2) - computed once, at submission time. */
 async function resolveParent(level, unit) {
@@ -23,8 +25,14 @@ r.get('/', ah(async (req, res) => {
   if (!isDiocese(u)) {
     const mine = LV[u.unitLevel];
     const s = await getScope(req);
-    f = { $or: [{ level: mine, unitId: u.unitId }, { parentLevel: mine, parentId: u.unitId }] };
-    void s;
+    const settings = await getSettings();
+    const or = [{ level: mine, unitId: u.unitId }, { parentLevel: mine, parentId: u.unitId }];
+    if (canActOnBehalf(settings, u.unitLevel) && s) {
+      for (const k of ['deanery', 'parish', 'station', 'society']) {
+        if (s.down[k]?.length) or.push({ level: k, unitId: { $in: s.down[k] } });
+      }
+    }
+    f = { $or: or };
   }
   const and = [f];
   if (parentLevel) and.push({ parentLevel });
@@ -37,8 +45,11 @@ r.get('/', ah(async (req, res) => {
 
 r.post('/', ah(async (req, res) => {
   const u = req.user;
-  const level = isDiocese(u) ? String(req.body.level || '').toLowerCase() : LV[u.unitLevel];
-  const unitId = isDiocese(u) ? req.body.unitId : u.unitId;
+  const settings = await getSettings();
+  const reqLv = String(req.body.level || '').toLowerCase();
+  const behalfOk = !isDiocese(u) && canActOnBehalf(settings, u.unitLevel) && CAP[reqLv] && req.body.unitId && (await inSubtree(req, CAP[reqLv], req.body.unitId));
+  const level = isDiocese(u) || behalfOk ? reqLv : LV[u.unitLevel];
+  const unitId = isDiocese(u) || behalfOk ? req.body.unitId : u.unitId;
   if (!MODEL[level]) throw bad('This unit level cannot submit reports.');
   const unit = await MODEL[level].findById(unitId).lean();
   if (!unit) throw bad('Choose the unit this report is for.');

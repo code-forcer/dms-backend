@@ -3,22 +3,53 @@ import { Deanery, Parish, Station, School, Hospital, Department, Society, Member
 import { crud } from '../utils/crud.js';
 import { ah, bad, forbidden, notFound, isDiocese, round2, escapeRx, uid } from '../utils/helpers.js';
 import { audit } from '../utils/audit.js';
-import { scopeBy, scopeVisible, getScope, chainOf, NONE } from '../utils/scope.js';
-import { nextSeq } from '../utils/services.js';
+import { scopeBy, scopeVisible, getScope, chainOf, inSubtree, NONE } from '../utils/scope.js';
+import { nextSeq, getSettings, canActOnBehalf, refValues } from '../utils/services.js';
 
 const r = Router();
 const dioOnly = (req) => isDiocese(req.user);
 const guard = (Model, field, msg) => async (req, doc) => { if (await Model.exists({ [field]: doc._id })) throw bad(msg); };
+const canBehalf = async (req, level, id) => {
+  if (isDiocese(req.user)) return true;
+  if (!id) return false;
+  const s = await getSettings();
+  return canActOnBehalf(s, req.user.unitLevel) && (await inSubtree(req, level, id));
+};
 
-r.use('/deaneries', crud(Deanery, { module: 'Organization', search: ['name', 'dean', 'code'], sort: { name: 1 }, scope: scopeVisible('deanery'), canWrite: dioOnly, beforeDelete: guard(Parish, 'deaneryId', 'Remove or move this deanery\'s parishes first.') }));
-r.use('/parishes', crud(Parish, { module: 'Organization', search: ['name', 'priest'], filters: ['deaneryId', 'type'], sort: { name: 1 }, scope: scopeVisible('parish'), canWrite: dioOnly, beforeDelete: guard(Station, 'parishId', 'Remove or move this parish\'s stations first.') }));
-r.use('/stations', crud(Station, { module: 'Organization', search: ['name', 'leader'], filters: ['parishId'], sort: { name: 1 }, scope: scopeVisible('station'), lock: { Parish: 'parishId' }, beforeDelete: async (req, d) => { if ((await Society.exists({ stationId: d._id })) || (await Member.exists({ stationId: d._id }))) throw bad('This station still has societies or members.'); } }));
+r.use('/deaneries', crud(Deanery, {
+  module: 'Organization', search: ['name', 'dean', 'code'], sort: { name: 1 }, scope: scopeVisible('deanery'), canWrite: dioOnly,
+  beforeDelete: guard(Parish, 'deaneryId', 'Remove or move this deanery\'s parishes first.'),
+  async prepare(req, body, existing) {
+    if (existing) {
+      if (!String(body.code || '').trim()) body.code = existing.code;
+    } else if (!String(body.code || '').trim()) {
+      let code;
+      do { code = `DN-${String(await nextSeq('deanery')).padStart(2, '0')}`; } while (await Deanery.exists({ code }));
+      body.code = code;
+    }
+    return body;
+  },
+}));
+r.use('/parishes', crud(Parish, {
+  module: 'Organization', search: ['name', 'priest'], filters: ['deaneryId', 'type'], sort: { name: 1 }, scope: scopeVisible('parish'),
+  canWrite: async (req, body) => isDiocese(req.user) || (req.user.unitLevel === 'Deanery' && (await canBehalf(req, 'Deanery', body.deaneryId))),
+  beforeDelete: guard(Station, 'parishId', 'Remove or move this parish\'s stations first.'),
+}));
+r.use('/stations', crud(Station, {
+  module: 'Organization', search: ['name', 'leader'], filters: ['parishId'], sort: { name: 1 }, scope: scopeVisible('station'),
+  lock: { Parish: 'parishId' }, behalf: { level: 'Parish', field: 'parishId' },
+  beforeDelete: async (req, d) => { if ((await Society.exists({ stationId: d._id })) || (await Member.exists({ stationId: d._id }))) throw bad('This station still has societies or members.'); },
+}));
 r.use('/schools', crud(School, { module: 'Organization', search: ['name', 'head'], filters: ['deaneryId', 'levelType'], sort: { name: 1 }, scope: scopeBy('_id', 'school'), canWrite: dioOnly }));
 r.use('/hospitals', crud(Hospital, { module: 'Organization', search: ['name', 'admin'], filters: ['deaneryId'], sort: { name: 1 }, scope: scopeBy('_id', 'hospital'), canWrite: dioOnly }));
 r.use('/departments', crud(Department, { module: 'Organization', search: ['name', 'head'], sort: { name: 1 }, readLevels: ['Diocese'], canWrite: dioOnly }));
 
 // ---------- Societies & members
-r.use('/societies', crud(Society, { module: 'Membership', search: ['name', 'code'], filters: ['stationId', 'status'], sort: { name: 1 }, scope: scopeVisible('society'), lock: { Station: 'stationId' }, beforeDelete: async (req, d) => { if (await Member.exists({ societyIds: d._id })) throw bad('This society still has members.'); } }));
+r.use('/societies', crud(Society, {
+  module: 'Membership', search: ['name', 'code'], filters: ['stationId', 'status'], sort: { name: 1 }, scope: scopeVisible('society'),
+  lock: { Station: 'stationId' }, behalf: { level: 'Station', field: 'stationId' },
+  beforeDelete: async (req, d) => { if (await Member.exists({ societyIds: d._id })) throw bad('This society still has members.'); },
+}));
 
 const memberScope = async (req) => {
   const s = await getScope(req);
@@ -42,7 +73,7 @@ r.get('/members/:id/profile', ah(async (req, res) => {
 }));
 r.use('/members', crud(Member, {
   module: 'Membership', search: ['firstName', 'lastName', 'memberCode', 'phone'], filters: ['stationId', 'societyIds', 'status', 'gender'], sort: { createdAt: -1 },
-  scope: memberScope, lock: { Station: 'stationId' },
+  scope: memberScope, lock: { Station: 'stationId' }, behalf: { level: 'Station', field: 'stationId' },
   label: (d) => `${d.firstName} ${d.lastName} (${d.memberCode})`,
   async prepare(req, body, existing) {
     if (existing) body.memberCode = existing.memberCode;
@@ -60,9 +91,10 @@ r.use('/members', crud(Member, {
 r.use('/member-payments', crud(MemberPayment, {
   module: 'Collections', filters: ['memberId', 'societyId', 'stationId', 'category'], sort: { date: -1 },
   scope: async (req) => { const s = await getScope(req); return s ? { $or: [{ stationId: { $in: s.down.station } }, { societyId: { $in: s.down.society } }] } : {}; },
-  lock: { Station: 'stationId', Society: 'societyId' }, label: (d) => `₦${d.amount} member payment`,
+  lock: { Station: 'stationId', Society: 'societyId' }, behalf: { level: 'Station', field: 'stationId' }, label: (d) => `₦${d.amount} member payment`,
   async prepare(req, body, existing) {
     if (existing?.remittanceId) throw bad('This payment was already remitted and can no longer change.');
+    if (body.category && !(await refValues('memberPay')).includes(body.category)) throw bad('Choose a valid member payment category.');
     const m = await Member.findById(body.memberId).lean();
     if (!m) throw bad('Choose a valid member.');
     if (body.societyId) {
@@ -100,8 +132,10 @@ r.get('/society-remittances/:id', ah(async (req, res) => {
 }));
 /** Remit all not-yet-remitted member payments of a society to its station as ONE remittance (no double counting). */
 r.post('/society-remittances', ah(async (req, res) => {
-  const societyId = isDiocese(req.user) ? req.body.societyId : req.user.unitLevel === 'Society' ? req.user.unitId : null;
-  if (!societyId) throw forbidden('Only a Society (or the Diocese) can remit society dues.');
+  const s = await getSettings();
+  const canBehalfSoc = canActOnBehalf(s, req.user.unitLevel) && req.body.societyId && (await inSubtree(req, 'Society', req.body.societyId));
+  const societyId = isDiocese(req.user) || canBehalfSoc ? req.body.societyId : req.user.unitLevel === 'Society' ? req.user.unitId : null;
+  if (!societyId) throw forbidden('Only a Society (or an authorized parent level) can remit society dues.');
   const so = await Society.findById(societyId).lean();
   if (!so) throw bad('Choose a society.');
   const pays = await MemberPayment.find({ societyId, remittanceId: { $exists: false } });

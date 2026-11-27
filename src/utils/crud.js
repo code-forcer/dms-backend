@@ -1,26 +1,34 @@
 import { Router } from 'express';
 import { ah, clean, escapeRx, forbidden, notFound, isDiocese, uid } from './helpers.js';
 import { audit } from './audit.js';
-import { NONE } from './scope.js';
+import { NONE, inSubtree } from './scope.js';
+import { getSettings, canActOnBehalf } from './services.js';
 
 /**
  * Generic, scoped CRUD router.
  * lock: { Parish: 'parishId' } -> a user at that level can only write rows whose field equals their own unit
  *       (the field is auto-filled when omitted). Diocese bypasses (audited super-permission).
+ * behalf: { level: 'Parish', field: 'parishId' } -> when actOnBehalfMatrix is ON for the caller's level,
+ *       an ancestor unit may record on behalf of a subordinate unit in its own branch.
  */
 export function crud(Model, o) {
   const r = Router();
-  const { module, label = (d) => d.name || String(d._id), search = [], filters = [], populate, scope, lock = {}, prepare, canRead, canWrite, beforeDelete, sort = { createdAt: -1 }, readLevels } = o;
+  const { module, label = (d) => d.name || String(d._id), search = [], filters = [], populate, scope, lock = {}, behalf, prepare, canRead, canWrite, beforeDelete, sort = { createdAt: -1 }, readLevels } = o;
 
   const readFilter = async (req) => {
     if (canRead && !(await canRead(req))) return NONE;
     if (readLevels && !isDiocese(req.user) && !readLevels.includes(req.user.unitLevel)) return NONE;
     return scope ? await scope(req) : {};
   };
-  const lockOk = (req, body) => {
+  const lockOk = async (req, body) => {
     if (isDiocese(req.user)) return true;
     const field = lock[req.user.unitLevel];
-    return !!field && uid(body[field]) === req.user.unitId;
+    if (field && uid(body[field]) === req.user.unitId) return true;
+    if (behalf && body[behalf.field]) {
+      const s = await getSettings();
+      if (canActOnBehalf(s, req.user.unitLevel) && (await inSubtree(req, behalf.level, body[behalf.field]))) return true;
+    }
+    return false;
   };
   const allowed = async (req, body) => {
     if (canWrite) return canWrite(req, body);

@@ -18,6 +18,8 @@ export const PERMISSIONS = [
   { key: 'members.read', label: 'View members & societies', module: 'Membership' },
   { key: 'members.write', label: 'Register & edit members and societies', module: 'Membership' },
 
+  { key: 'org.manage', label: 'Add & edit organizational units', module: 'Administration' },
+  { key: 'config.manage', label: 'Configure categories, entry points & hierarchy', module: 'Administration' },
   { key: 'users.manage', label: 'Manage users, roles & permissions', module: 'Administration' },
   { key: 'audit.read', label: 'View audit trail', module: 'Administration' },
 ];
@@ -30,9 +32,9 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   'Bishop': ALL,
   'Curia / Diocesan Management': ALL,
   'System Administrator': ALL,
-  'Finance Administrator': ALL.filter((k) => k !== 'users.manage'),
-  'Accountant': ALL.filter((k) => k !== 'users.manage'),
-  'Assistant Accountant': ALL.filter((k) => !['users.manage', 'obligations.manage'].includes(k)),
+  'Finance Administrator': ALL.filter((k) => !['users.manage'].includes(k)),
+  'Accountant': ALL.filter((k) => !['users.manage', 'config.manage'].includes(k)),
+  'Assistant Accountant': ALL.filter((k) => !['users.manage', 'config.manage', 'obligations.manage'].includes(k)),
   'Office Assistant I': ['store.view', 'store.pos', 'reports.submit', 'finance.read', 'finance.write', 'obligations.pay', 'members.read', 'members.write'],
   'Office Assistant II': ['store.view', 'store.pos', 'reports.submit', 'finance.read', 'finance.write', 'obligations.pay', 'members.read', 'members.write'],
   'Diocesan Office Staff': ['store.view', 'store.pos', 'reports.submit', 'finance.read', 'finance.write', 'obligations.pay', 'members.read', 'members.write'],
@@ -40,8 +42,8 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   'Dean': ['reports.submit', 'reports.review', 'finance.read', 'obligations.pay'],
   'Deanery Officer': ['reports.submit', 'reports.review', 'finance.read', 'obligations.pay'],
 
-  'Parish Priest': ['reports.submit', 'reports.review', 'finance.read', 'finance.write', 'obligations.pay'],
-  'Parish Administrator': ['reports.submit', 'reports.review', 'finance.read', 'finance.write', 'obligations.pay'],
+  'Parish Priest': ['reports.submit', 'reports.review', 'finance.read', 'finance.write', 'obligations.pay', 'org.manage'],
+  'Parish Administrator': ['reports.submit', 'reports.review', 'finance.read', 'finance.write', 'obligations.pay', 'org.manage'],
   'Parish Finance Officer': ['reports.submit', 'reports.review', 'finance.read', 'finance.write', 'obligations.pay'],
   'Parish Data Entry Officer': ['reports.submit', 'finance.read', 'finance.write', 'obligations.pay'],
 
@@ -72,6 +74,7 @@ export function resolvePermissions(user, roleDocs = []) {
   }
   if (user.unitLevel === 'Diocese' && user.role === 'System Administrator') {
     set.add('users.manage');
+    set.add('config.manage');
   }
   return [...set];
 }
