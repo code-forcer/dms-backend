@@ -13,6 +13,7 @@ import dashboard from './routes/dashboard.js';
 import { authenticate } from './middleware/auth.js';
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: (process.env.CLIENT_ORIGIN || 'http://localhost:3000').split(','), credentials: true }));
 app.use(express.json({ limit: '1mb' }));
