@@ -4,26 +4,47 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import * as M from './models/index.js';
 import { als } from './utils/tenant.js';
-import { ensureOfficialDioceseConfig } from './utils/dioceseConfigData.js';
+import { REFERENCE } from './utils/constants.js';
+import { importOfficialConfigList } from './utils/configList.js';
 
 /**
  * Non-destructive production bootstrap:
- * - Ensures the Diocese tenant, configurable RefData lists, safe DioceseSettings,
- *   and the official Catholic Diocese of Ikot Ekpene Configuration List (7 Deaneries,
- *   55 Parishes/Chaplaincies, 29 Schools, 4 Hospitals, and 5 Finance Office staff) exist.
- * - Ensures the System Administrator account exists.
+ * - Creates the Diocese tenant if none exists yet.
+ * - Ensures configurable RefData lists & safe DioceseSettings exist.
+ * - Imports the official Catholic Diocese of Ikot Ekpene Configuration List
+ *   (7 Deaneries, 55 Parishes/Chaplaincies, 29 Schools, 4 Hospitals, 2 Departments, 5 Finance Office staff).
+ * - Creates or updates the System Administrator account.
  * Never drops existing collections or inserts fake demo transactions.
  */
 await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/dms');
 await Promise.all(Object.values(M).map((m) => m.syncIndexes?.()));
 
-const { diocese, summary } = await ensureOfficialDioceseConfig({
-  defaultStaffPassword: process.env.STAFF_DEFAULT_PASSWORD || 'Password123!',
-});
-console.log(`Diocese tenant ready: ${diocese.name}`);
-console.log('Official Configuration List synced:', summary);
+let diocese = await M.Diocese.findOne();
+if (!diocese) {
+  diocese = await M.Diocese.create({
+    name: process.env.DIOCESE_NAME || 'Catholic Diocese of Ikot Ekpene',
+    code: process.env.DIOCESE_CODE || 'IKE',
+    currency: process.env.DIOCESE_CURRENCY || '₦',
+  });
+  console.log(`Created Diocese tenant: ${diocese.name}`);
+} else {
+  console.log(`Using existing Diocese tenant: ${diocese.name}`);
+}
 
 await als.run({ dioceseId: String(diocese._id) }, async () => {
+  for (const [key, values] of Object.entries(REFERENCE)) {
+    if (!(await M.RefData.exists({ key }))) await M.RefData.create({ key, values });
+  }
+  if (!(await M.DioceseSettings.exists({}))) {
+    await M.DioceseSettings.create({});
+  }
+
+  const summary = await importOfficialConfigList({
+    dioceseId: String(diocese._id),
+    staffPassword: process.env.STAFF_DEFAULT_PASSWORD || process.env.ADMIN_PASSWORD || null,
+  });
+  console.log('Official Configuration List synced:', summary);
+
   const email = (process.env.ADMIN_EMAIL || 'admin@dms.org').toLowerCase();
   const existingAdmin = await M.User.findOne({ email });
   if (!existingAdmin) {

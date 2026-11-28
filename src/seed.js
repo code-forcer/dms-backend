@@ -5,7 +5,6 @@ import * as M from './models/index.js';
 import { als } from './utils/tenant.js';
 import { REFERENCE } from './utils/constants.js';
 import { DEANERIES_AND_PARISHES, OFFICIAL_SCHOOLS, OFFICIAL_HOSPITALS, OFFICIAL_DEPARTMENTS, FINANCE_STAFF } from './utils/configList.js';
-import { OFFICIAL_DEANERIES, OFFICIAL_NURSERY_PRIMARY_SCHOOLS, OFFICIAL_SECONDARY_SCHOOLS, OFFICIAL_HOSPITALS, OFFICIAL_FINANCE_STAFF } from './utils/dioceseConfigData.js';
 
 await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/dms');
 await mongoose.connection.dropDatabase();
@@ -20,12 +19,12 @@ await als.run({ dioceseId: d }, async () => {
   for (const [key, values] of Object.entries(REFERENCE)) await M.RefData.create({ key, values });
   await M.DioceseSettings.create({}); // safe default: delegation OFF
   await M.Counter.create({ key: 'member', seq: 5 });
-  await M.Counter.create({ key: 'deanery', seq: OFFICIAL_DEANERIES.length });
+  await M.Counter.create({ key: 'deanery', seq: DEANERIES_AND_PARISHES.length });
 
   // Official Deaneries & Parishes from Catholic Diocese of Ikot Ekpene Configuration List
-  const deaneries = await M.Deanery.insertMany(OFFICIAL_DEANERIES.map((x) => ({ name: x.name, code: x.code })));
+  const deaneries = await M.Deanery.insertMany(DEANERIES_AND_PARISHES.map((x) => ({ name: x.name, code: x.code })));
   const parishes = await M.Parish.insertMany(
-    OFFICIAL_DEANERIES.flatMap((dItem, di) =>
+    DEANERIES_AND_PARISHES.flatMap((dItem, di) =>
       dItem.parishes.map((p, k) => ({
         name: p.name,
         deaneryId: deaneries[di]._id,
@@ -44,17 +43,14 @@ await als.run({ dioceseId: d }, async () => {
     return { memberCode: `MEM-${String(++seq).padStart(6, '0')}`, firstName: names[(si + k) % 8], lastName: last[(si * 2 + k) % 6], gender: k % 2 ? 'Female' : 'Male', phone: `0803${String(1000000 + si * 5 + k)}`, stationId: s._id, societyIds: k < 4 ? [soc[k % 2]._id] : [], dateJoined: day(-400 + k * 20) };
   })));
   await M.Counter.updateOne({ key: 'member' }, { seq: seq - 100 });
-  const schools = await M.School.insertMany([
-    ...OFFICIAL_NURSERY_PRIMARY_SCHOOLS.map((name) => ({ name, levelType: 'Nursery/Primary' })),
-    ...OFFICIAL_SECONDARY_SCHOOLS.map((name) => ({ name, levelType: 'Secondary' })),
-  ]);
-  const hospitals = await M.Hospital.insertMany(OFFICIAL_HOSPITALS.map((name) => ({ name })));
-  await M.Department.insertMany([{ name: 'Diocesan Finance Office', head: 'Rev. Fr. Gerald Akata' }, { name: 'Pastoral Office', head: 'Vicar General' }]);
+  const schools = await M.School.insertMany(OFFICIAL_SCHOOLS);
+  const hospitals = await M.Hospital.insertMany(OFFICIAL_HOSPITALS);
+  await M.Department.insertMany(OFFICIAL_DEPARTMENTS);
 
   // Users - Official Finance Office Staff + one demo login per level (all use Password123!)
   const mk = (name, email, role, unitLevel, u, extra = {}) => ({ name, email, role, unitLevel, unitId: u?._id, unitName: u?.name || 'Diocese', passwordHash: pw, dioceseId: diocese._id, position: extra.position || role, phone: extra.phone });
   await M.User.insertMany([
-    ...OFFICIAL_FINANCE_STAFF.map((st) => mk(st.name, st.email, st.role, 'Diocese', null, { position: st.position, phone: st.phone })),
+    ...FINANCE_STAFF.map((st) => mk(st.name, st.email, st.role, 'Diocese', null, { position: st.role, phone: st.phone })),
     mk('Diocesan Administrator', 'admin@dms.test', 'System Administrator', 'Diocese'),
     mk('Mrs. Grace Ephraim Affiah', 'accountant@dms.test', 'Accountant', 'Diocese', null, { phone: '08037294345' }),
     mk('Dean of Abak', 'deanery@dms.test', 'Dean', 'Deanery', deaneries[0]),

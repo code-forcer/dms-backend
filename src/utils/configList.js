@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import * as M from '../models/index.js';
+import { als } from './tenant.js';
+import { REFERENCE } from './constants.js';
 
 export const FINANCE_STAFF = [
   { name: 'Rev. Fr. Gerald Akata', role: 'Finance Administrator', phone: '07089558100', email: 'finance.admin@dms.org' },
@@ -223,4 +225,25 @@ export async function importOfficialConfigList({ dioceseId, staffPassword = null
   }
 
   return counts;
+}
+
+export async function ensureOfficialDioceseConfig({ defaultStaffPassword = 'Password123!' } = {}) {
+  let diocese = await M.Diocese.findOne();
+  if (!diocese) {
+    diocese = await M.Diocese.create({
+      name: process.env.DIOCESE_NAME || 'Catholic Diocese of Ikot Ekpene',
+      code: process.env.DIOCESE_CODE || 'IKE',
+      currency: process.env.DIOCESE_CURRENCY || '₦',
+    });
+  }
+  const dId = String(diocese._id);
+  let summary = {};
+  await als.run({ dioceseId: dId }, async () => {
+    for (const [key, values] of Object.entries(REFERENCE)) {
+      if (!(await M.RefData.exists({ key }))) await M.RefData.create({ key, values });
+    }
+    if (!(await M.DioceseSettings.exists({}))) await M.DioceseSettings.create({});
+    summary = await importOfficialConfigList({ dioceseId: diocese._id, staffPassword: defaultStaffPassword });
+  });
+  return { diocese, summary };
 }

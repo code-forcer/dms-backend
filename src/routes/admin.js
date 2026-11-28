@@ -8,7 +8,7 @@ import { requireDiocese, requirePerm, hasPerm } from '../middleware/auth.js';
 import { getSettings, canCreateDues, canActOnBehalf, refValues } from '../utils/services.js';
 import { LEVELS, ROLES } from '../utils/constants.js';
 import { PERMISSIONS, buildRoleMatrix, filterValidPerms } from '../utils/permissions.js';
-import { ensureOfficialDioceseConfig } from '../utils/dioceseConfigData.js';
+import { importOfficialConfigList } from '../utils/configList.js';
 import { importOfficialConfigList } from '../utils/configList.js';
 
 const r = Router();
@@ -58,7 +58,10 @@ r.put('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
   res.json({ diocese: d });
 }));
 r.post('/system-config/sync-official', requirePerm('config.manage'), ah(async (req, res) => {
-  const { summary } = await ensureOfficialDioceseConfig();
+  const summary = await importOfficialConfigList({
+    dioceseId: req.user.dioceseId,
+    staffPassword: process.env.STAFF_DEFAULT_PASSWORD || 'Password123!',
+  });
   await audit(req, 'synced official Diocese configuration list', `Deaneries +${summary.deaneries}, Parishes +${summary.parishes}, Schools +${summary.schools}, Hospitals +${summary.hospitals}, Staff +${summary.staff}`, 'Configuration');
   res.json({ ok: true, summary });
 }));
