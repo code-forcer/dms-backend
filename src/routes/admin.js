@@ -8,6 +8,8 @@ import { requireDiocese, requirePerm, hasPerm } from '../middleware/auth.js';
 import { getSettings, canCreateDues, canActOnBehalf, refValues } from '../utils/services.js';
 import { LEVELS, ROLES } from '../utils/constants.js';
 import { PERMISSIONS, buildRoleMatrix, filterValidPerms } from '../utils/permissions.js';
+import { ensureOfficialDioceseConfig } from '../utils/dioceseConfigData.js';
+import { importOfficialConfigList } from '../utils/configList.js';
 
 const r = Router();
 const dioOnly = (req) => isDiocese(req.user);
@@ -54,6 +56,17 @@ r.put('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
   await d.save();
   await audit(req, 'updated diocese configuration', `${d.name} (${d.currency})`, 'Configuration');
   res.json({ diocese: d });
+}));
+r.post('/system-config/sync-official', requirePerm('config.manage'), ah(async (req, res) => {
+  const { summary } = await ensureOfficialDioceseConfig();
+  await audit(req, 'synced official Diocese configuration list', `Deaneries +${summary.deaneries}, Parishes +${summary.parishes}, Schools +${summary.schools}, Hospitals +${summary.hospitals}, Staff +${summary.staff}`, 'Configuration');
+  res.json({ ok: true, summary });
+}));
+r.post('/system-config/import-official', requirePerm('config.manage'), ah(async (req, res) => {
+  const counts = await importOfficialConfigList({ dioceseId: req.user.dioceseId });
+  const totalAdded = Object.values(counts).reduce((a, n) => a + n, 0);
+  await audit(req, 'imported official configuration list', `${totalAdded} record(s) added`, 'Configuration');
+  res.json({ counts, totalAdded });
 }));
 r.get('/settings/delegated-activity', requireDiocese, ah(async (req, res) => {
   const rows = await Obligation.aggregate([

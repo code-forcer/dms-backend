@@ -4,42 +4,29 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import * as M from './models/index.js';
 import { als } from './utils/tenant.js';
-import { REFERENCE } from './utils/constants.js';
+import { ensureOfficialDioceseConfig } from './utils/dioceseConfigData.js';
 
 /**
  * Non-destructive production bootstrap:
- * - Creates the Diocese tenant if none exists yet.
- * - Ensures configurable RefData lists & safe DioceseSettings exist.
- * - Creates the initial System Administrator account ONLY when zero users exist.
- * Never drops existing collections or inserts fake demo records.
+ * - Ensures the Diocese tenant, configurable RefData lists, safe DioceseSettings,
+ *   and the official Catholic Diocese of Ikot Ekpene Configuration List (7 Deaneries,
+ *   55 Parishes/Chaplaincies, 29 Schools, 4 Hospitals, and 5 Finance Office staff) exist.
+ * - Ensures the System Administrator account exists.
+ * Never drops existing collections or inserts fake demo transactions.
  */
 await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/dms');
 await Promise.all(Object.values(M).map((m) => m.syncIndexes?.()));
 
-let diocese = await M.Diocese.findOne();
-if (!diocese) {
-  diocese = await M.Diocese.create({
-    name: process.env.DIOCESE_NAME || 'Catholic Diocese of Ikot Ekpene',
-    code: process.env.DIOCESE_CODE || 'IKE',
-    currency: process.env.DIOCESE_CURRENCY || '₦',
-  });
-  console.log(`Created Diocese tenant: ${diocese.name}`);
-} else {
-  console.log(`Using existing Diocese tenant: ${diocese.name}`);
-}
+const { diocese, summary } = await ensureOfficialDioceseConfig({
+  defaultStaffPassword: process.env.STAFF_DEFAULT_PASSWORD || 'Password123!',
+});
+console.log(`Diocese tenant ready: ${diocese.name}`);
+console.log('Official Configuration List synced:', summary);
 
 await als.run({ dioceseId: String(diocese._id) }, async () => {
-  for (const [key, values] of Object.entries(REFERENCE)) {
-    const exists = await M.RefData.exists({ key });
-    if (!exists) await M.RefData.create({ key, values });
-  }
-  if (!(await M.DioceseSettings.exists({}))) {
-    await M.DioceseSettings.create({});
-  }
-
-  const userCount = await M.User.countDocuments();
-  if (userCount === 0) {
-    const email = (process.env.ADMIN_EMAIL || 'admin@diocese.org').toLowerCase();
+  const email = (process.env.ADMIN_EMAIL || 'admin@dms.org').toLowerCase();
+  const existingAdmin = await M.User.findOne({ email });
+  if (!existingAdmin) {
     const rawPassword = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
     const name = process.env.ADMIN_NAME || 'System Administrator';
     await M.User.create({
@@ -52,13 +39,16 @@ await als.run({ dioceseId: String(diocese._id) }, async () => {
       unitName: 'Diocese',
       dioceseId: diocese._id,
     });
-    await M.AuditLog.create({ actor: 'Bootstrap', action: 'initialized production tenant', detail: email, module: 'System' });
-    console.log('\nInitial System Administrator created:');
+    await M.AuditLog.create({ actor: 'Bootstrap', action: 'initialized production tenant & official configuration list', detail: email, module: 'System' });
+    console.log('\nSystem Administrator created:');
     console.log(`  Email:    ${email}`);
     console.log(`  Password: ${rawPassword}`);
-    console.log('  (Change this password immediately after signing in.)');
+  } else if (process.env.ADMIN_PASSWORD) {
+    existingAdmin.passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 10);
+    await existingAdmin.save();
+    console.log(`\nUpdated password for existing administrator: ${email}`);
   } else {
-    console.log(`Existing users preserved (${userCount} user account(s) found).`);
+    console.log(`Existing administrator preserved: ${email}`);
   }
 });
 
