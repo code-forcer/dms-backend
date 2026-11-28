@@ -9,7 +9,6 @@ import { getSettings, canCreateDues, canActOnBehalf, refValues } from '../utils/
 import { LEVELS, ROLES } from '../utils/constants.js';
 import { PERMISSIONS, buildRoleMatrix, filterValidPerms } from '../utils/permissions.js';
 import { importOfficialConfigList } from '../utils/configList.js';
-import { importOfficialConfigList } from '../utils/configList.js';
 
 const r = Router();
 const dioOnly = (req) => isDiocese(req.user);
