@@ -48,10 +48,10 @@ await als.run({ dioceseId: d }, async () => {
   await M.Department.insertMany(OFFICIAL_DEPARTMENTS);
 
   // Users - Official Finance Office Staff + one demo login per level (all use Password123!)
-  const mk = (name, email, role, unitLevel, u, extra = {}) => ({ name, email, role, unitLevel, unitId: u?._id, unitName: u?.name || 'Diocese', passwordHash: pw, dioceseId: diocese._id, position: extra.position || role, phone: extra.phone });
+  const mk = (name, email, role, unitLevel, u, extra = {}) => ({ name, email, role, unitLevel, unitId: u?._id, unitName: u?.name || 'Diocese', passwordHash: pw, dioceseId: diocese._id, position: extra.position || role, phone: extra.phone, isPlatformAdmin: !!extra.isPlatformAdmin });
   await M.User.insertMany([
     ...FINANCE_STAFF.map((st) => mk(st.name, st.email, st.role, 'Diocese', null, { position: st.role, phone: st.phone })),
-    mk('Diocesan Administrator', 'admin@dms.test', 'System Administrator', 'Diocese'),
+    mk('Diocesan Administrator', 'admin@dms.test', 'System Administrator', 'Diocese', null, { isPlatformAdmin: true }),
     mk('Mrs. Grace Ephraim Affiah', 'accountant@dms.test', 'Accountant', 'Diocese', null, { phone: '08037294345' }),
     mk('Dean of Abak', 'deanery@dms.test', 'Dean', 'Deanery', deaneries[0]),
     mk('Parish Finance Officer', 'parish@dms.test', 'Parish Finance Officer', 'Parish', parishes[0]),

@@ -58,18 +58,19 @@ await als.run({ dioceseId: String(diocese._id) }, async () => {
       position: 'System Administrator',
       unitLevel: 'Diocese',
       unitName: 'Diocese',
+      isPlatformAdmin: true,
       dioceseId: diocese._id,
     });
     await M.AuditLog.create({ actor: 'Bootstrap', action: 'initialized production tenant & official configuration list', detail: email, module: 'System' });
     console.log('\nSystem Administrator created:');
     console.log(`  Email:    ${email}`);
     console.log(`  Password: ${rawPassword}`);
-  } else if (process.env.ADMIN_PASSWORD) {
-    existingAdmin.passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 10);
-    await existingAdmin.save();
-    console.log(`\nUpdated password for existing administrator: ${email}`);
   } else {
-    console.log(`Existing administrator preserved: ${email}`);
+    let changed = false;
+    if (!existingAdmin.isPlatformAdmin) { existingAdmin.isPlatformAdmin = true; changed = true; }
+    if (process.env.ADMIN_PASSWORD) { existingAdmin.passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 10); changed = true; }
+    if (changed) await existingAdmin.save();
+    console.log(`Administrator ready: ${email}`);
   }
 });
 

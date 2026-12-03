@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import mongoose from 'mongoose';
 import app from './app.js';
-import { Diocese, Deanery } from './models/index.js';
+import { Diocese, Deanery, User } from './models/index.js';
 import { als } from './utils/tenant.js';
 import { importOfficialConfigList } from './utils/configList.js';
 
@@ -14,15 +14,18 @@ mongoose.connect(MONGODB_URI, {
 }).then(async () => {
   console.log('MongoDB connected');
   try {
-    const diocese = await Diocese.findOne().lean();
+    const diocese = await Diocese.findOne().sort({ createdAt: 1 }).lean();
     if (diocese) {
       await als.run({ dioceseId: String(diocese._id) }, async () => {
-        if ((await Deanery.countDocuments()) === 0) {
+        if ((diocese.code === 'IKE' || !diocese.code) && (diocese.denomination || 'Catholic') === 'Catholic' && (await Deanery.countDocuments()) === 0) {
           const summary = await importOfficialConfigList({
             dioceseId: String(diocese._id),
             staffPassword: process.env.STAFF_DEFAULT_PASSWORD || null,
           });
           console.log('Loaded official Diocese configuration list:', summary);
+        }
+        if (!(await User.exists({ isPlatformAdmin: true }))) {
+          await User.updateOne({ role: 'System Administrator', unitLevel: 'Diocese' }, { $set: { isPlatformAdmin: true } });
         }
       });
     }

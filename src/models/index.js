@@ -10,7 +10,13 @@ const money = { type: Number, required: true, min: 0 };
 const S = (def, opts = {}) => new Schema(def, { timestamps: true, ...opts });
 const M = (name, schema) => mongoose.models[name] || mongoose.model(name, schema);
 
-export const Diocese = M('Diocese', S({ name: { type: String, required: true }, code: String, currency: { type: String, default: '₦' } }, { noTenant: true }));
+export const Diocese = M('Diocese', S({
+  name: { type: String, required: true, trim: true },
+  denomination: { type: String, default: 'Catholic', trim: true },
+  code: { type: String, trim: true },
+  currency: { type: String, default: '₦' },
+  status: { type: String, enum: ['Active', 'Suspended'], default: 'Active' },
+}, { noTenant: true }));
 
 export const DioceseSettings = M('DioceseSettings', S({
   financialDelegationEnabled: { type: Boolean, default: false },
@@ -135,6 +141,7 @@ export const User = M('User', S({
   passwordHash: { type: String, required: true, select: false }, position: String, role: { type: String, enum: ROLES, required: true }, phone: String,
   status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
   unitLevel: { type: String, enum: LEVELS, required: true }, unitId: OID, unitName: String,
+  isPlatformAdmin: { type: Boolean, default: false },
   grantedPermissions: { type: [String], default: [] },
   revokedPermissions: { type: [String], default: [] },
 }));

@@ -1,4 +1,5 @@
 export const LEVELS = ['Diocese', 'Deanery', 'Parish', 'Station', 'Society', 'School', 'Hospital'];
+export const DENOMINATIONS = ['Catholic', 'Anglican', 'Methodist', 'Baptist', 'Pentecostal', 'Presbyterian', 'Lutheran', 'Evangelical', 'Other'];
 export const ROLES = [
   'Bishop', 'Curia / Diocesan Management', 'Finance Administrator', 'Accountant', 'Assistant Accountant',
   'Office Assistant I', 'Office Assistant II', 'Diocesan Office Staff', 'System Administrator',

@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { User, RolePermission, Diocese, AuditLog, InventoryItem, Sale, Assessment, Obligation, Deanery, Parish, Station, School, Hospital, Society } from '../models/index.js';
+import { User, RolePermission, Diocese, DioceseSettings, RefData, AuditLog, InventoryItem, Sale, Assessment, Obligation, Deanery, Parish, Station, School, Hospital, Society } from '../models/index.js';
 import { crud } from '../utils/crud.js';
+import { als } from '../utils/tenant.js';
 import { ah, bad, forbidden, notFound, isDiocese, round2, clean, escapeRx } from '../utils/helpers.js';
 import { audit } from '../utils/audit.js';
-import { requireDiocese, requirePerm, hasPerm } from '../middleware/auth.js';
+import { requireDiocese, requirePerm, hasPerm, requirePlatformAdmin, signToken } from '../middleware/auth.js';
 import { getSettings, canCreateDues, canActOnBehalf, refValues } from '../utils/services.js';
-import { LEVELS, ROLES } from '../utils/constants.js';
+import { LEVELS, ROLES, DENOMINATIONS, REFERENCE } from '../utils/constants.js';
 import { PERMISSIONS, buildRoleMatrix, filterValidPerms } from '../utils/permissions.js';
 import { importOfficialConfigList } from '../utils/configList.js';
 
@@ -43,18 +44,113 @@ r.put('/settings/financial-authority', requireDiocese, ah(async (req, res) => {
 }));
 r.get('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
   const d = await Diocese.findById(req.user.dioceseId).lean();
-  res.json({ diocese: d });
+  res.json({ diocese: d, denominations: DENOMINATIONS });
 }));
 r.put('/system-config', requirePerm('config.manage'), ah(async (req, res) => {
   const d = await Diocese.findById(req.user.dioceseId);
   if (!d) throw notFound();
-  const { name, code, currency } = req.body || {};
-  if (name !== undefined) { if (!String(name).trim()) throw bad('Diocese name is required.'); d.name = String(name).trim(); }
+  const { name, denomination, code, currency } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) throw bad('Organization / Diocese name is required.'); d.name = String(name).trim(); }
+  if (denomination !== undefined) { if (!String(denomination).trim()) throw bad('Denomination is required.'); d.denomination = String(denomination).trim(); }
   if (code !== undefined) d.code = String(code).trim();
   if (currency !== undefined) { if (!String(currency).trim()) throw bad('Currency symbol is required.'); d.currency = String(currency).trim(); }
   await d.save();
-  await audit(req, 'updated diocese configuration', `${d.name} (${d.currency})`, 'Configuration');
+  await audit(req, 'updated organization configuration', `${d.name} (${d.denomination}, ${d.currency})`, 'Configuration');
   res.json({ diocese: d });
+}));
+
+// ---------- Multi-tenancy (Platform Super Admin)
+r.get('/tenants', requirePlatformAdmin, ah(async (req, res) => {
+  const [list, users, deaneries, parishes] = await Promise.all([
+    Diocese.find().sort({ createdAt: 1 }).lean(),
+    User.aggregate([{ $group: { _id: '$dioceseId', count: { $sum: 1 } } }]),
+    Deanery.collection.aggregate([{ $group: { _id: '$dioceseId', count: { $sum: 1 } } }]).toArray(),
+    Parish.collection.aggregate([{ $group: { _id: '$dioceseId', count: { $sum: 1 } } }]).toArray(),
+  ]);
+  const toMap = (arr) => Object.fromEntries(arr.map((x) => [String(x._id), x.count]));
+  const um = toMap(users), dm = toMap(deaneries), pm = toMap(parishes);
+  res.json({
+    denominations: DENOMINATIONS,
+    tenants: list.map((d) => ({
+      ...d,
+      userCount: um[String(d._id)] || 0,
+      deaneryCount: dm[String(d._id)] || 0,
+      parishCount: pm[String(d._id)] || 0,
+      current: String(d._id) === req.user.dioceseId,
+    })),
+  });
+}));
+
+r.post('/tenants', requirePlatformAdmin, ah(async (req, res) => {
+  const { organizationName, denomination, code, currency, adminName, email, password } = req.body || {};
+  if (!String(organizationName || '').trim()) throw bad('Organization / Diocese name is required.');
+  if (!String(adminName || '').trim()) throw bad('Administrator full name is required.');
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) throw bad('Enter a valid administrator email.');
+  if (!password || String(password).length < 8) throw bad('Administrator password must be at least 8 characters.');
+  if (await User.exists({ email: cleanEmail })) throw bad('An account with that email already exists.');
+
+  const tenant = await Diocese.create({
+    name: String(organizationName).trim(),
+    denomination: String(denomination || 'Catholic').trim() || 'Catholic',
+    code: String(code || '').trim(),
+    currency: String(currency || '₦').trim() || '₦',
+  });
+
+  await als.run({ dioceseId: String(tenant._id) }, async () => {
+    for (const [key, values] of Object.entries(REFERENCE)) {
+      await RefData.create({ key, values });
+    }
+    await DioceseSettings.create({});
+    await User.create({
+      name: String(adminName).trim(),
+      email: cleanEmail,
+      passwordHash: await bcrypt.hash(String(password), 10),
+      role: 'System Administrator',
+      position: 'System Administrator',
+      unitLevel: 'Diocese',
+      unitName: tenant.name,
+      dioceseId: tenant._id,
+    });
+    await AuditLog.create({
+      actor: req.user.name,
+      actorId: req.user.id,
+      actorRole: req.user.role,
+      unitLevel: 'Diocese',
+      action: 'provisioned new organization tenant',
+      detail: `${tenant.name} (${tenant.denomination})`,
+      module: 'Tenants',
+    });
+  });
+
+  await audit(req, 'provisioned new organization tenant', `${tenant.name} (${tenant.denomination})`, 'Tenants');
+  res.status(201).json(tenant);
+}));
+
+r.put('/tenants/:id', requirePlatformAdmin, ah(async (req, res) => {
+  const tenant = await Diocese.findById(req.params.id);
+  if (!tenant) throw notFound();
+  const { name, denomination, code, currency, status } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) throw bad('Organization name is required.'); tenant.name = String(name).trim(); }
+  if (denomination !== undefined) tenant.denomination = String(denomination).trim() || 'Catholic';
+  if (code !== undefined) tenant.code = String(code).trim();
+  if (currency !== undefined) tenant.currency = String(currency).trim() || '₦';
+  if (status !== undefined) {
+    if (!['Active', 'Suspended'].includes(status)) throw bad('Invalid status.');
+    if (String(tenant._id) === req.user.dioceseId && status === 'Suspended') throw bad('You cannot suspend the workspace you are currently signed into.');
+    tenant.status = status;
+  }
+  await tenant.save();
+  await audit(req, 'updated tenant organization', `${tenant.name} (${tenant.status})`, 'Tenants');
+  res.json(tenant);
+}));
+
+r.post('/tenants/:id/switch', requirePlatformAdmin, ah(async (req, res) => {
+  const tenant = await Diocese.findById(req.params.id).lean();
+  if (!tenant) throw notFound();
+  if (tenant.status === 'Suspended') throw bad('Cannot switch into a suspended organization.');
+  const u = await User.findById(req.user.id).lean();
+  res.json({ token: signToken(u, tenant._id), diocese: tenant });
 }));
 r.post('/system-config/sync-official', requirePerm('config.manage'), ah(async (req, res) => {
   const summary = await importOfficialConfigList({
